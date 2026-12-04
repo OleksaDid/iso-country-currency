@@ -8,7 +8,7 @@ All 249 countries and territories (ISO 3166-1) with their currency (ISO 4217): c
 
 - Zero dependencies, ~8 kB gzipped, works in Node.js 18+ and all modern browsers
 - ESM and CommonJS, TypeScript types included
-- **Always up to date**: the data is checked weekly against the [official ISO 4217 list](https://www.six-group.com/en/products-services/financial-information/data-standards.html) and ISO 3166-1, so currency changeovers (like Bulgaria adopting the Euro) are picked up quickly
+- Country and currency data is checked weekly against ISO 3166-1 and the [official ISO 4217 list](https://www.six-group.com/en/products-services/financial-information/data-standards.html). GitHub Actions opens a pull request for unambiguous changes and reports cases that need review. Data changes ship in a new release.
 
 ## Installation
 `npm install iso-country-currency`

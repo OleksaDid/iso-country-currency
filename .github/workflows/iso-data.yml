@@ -1,0 +1,44 @@
+name: ISO data updates
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency: iso-data-updates
+
+jobs:
+  update:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+      - name: Check ISO data and prepare updates
+        id: audit
+        run: node scripts/check-data.mjs --update "$RUNNER_TEMP/iso-data.md"
+      - name: Test proposed changes
+        run: git diff --quiet -- src/data.ts || npm test
+      - name: Open or update the data pull request
+        if: ${{ !cancelled() && steps.audit.outcome == 'success' }}
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          branch: bot/iso-data
+          delete-branch: true
+          add-paths: src/data.ts
+          commit-message: Update ISO country and currency data
+          title: Update ISO country and currency data
+          body-path: ${{ runner.temp }}/iso-data.md
+      - name: Flag changes that need manual review
+        if: ${{ !cancelled() && steps.audit.outputs.needs-review == 'true' }}
+        run: |
+          echo "::error::ISO data changes need manual review. See the run summary."
+          exit 1

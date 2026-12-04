@@ -1,50 +1,42 @@
-// Compares the bundled data against the official ISO 4217 list published by SIX
-// and the ISO 3166-1 list maintained by the Debian iso-codes project.
-// Exits with code 1 if anything is out of date.
+import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { getAllISOCodes } from '../dist/index.mjs';
+import { ISO_4217_URL, ISO_3166_URL, auditData, parseCurrencyList } from './iso-data.mjs';
+import { updateDataSource } from './update-data.mjs';
 
-const ISO_4217_URL = 'https://www.six-group.com/dam/download/financial-information/data-center/iso-currrency/lists/list-one.xml';
-const ISO_3166_URL = 'https://salsa.debian.org/iso-codes-team/iso-codes/-/raw/main/data/iso_3166-1.json';
-// Not assigned by ISO 3166, but widely used
-const USER_ASSIGNED = { XK: 'XKX' };
+async function download(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+  if (!response.ok) throw new Error('HTTP ' + response.status + ' from ' + url);
+  return response;
+}
 
 const [xml, iso3166] = await Promise.all([
-  fetch(ISO_4217_URL).then((r) => r.text()),
-  fetch(ISO_3166_URL).then((r) => r.json()),
+  download(ISO_4217_URL).then((response) => response.text()),
+  download(ISO_3166_URL).then((response) => response.json()),
 ]);
+const official = parseCurrencyList(xml);
+const result = auditData(getAllISOCodes(), iso3166['3166-1'], official);
+const { updates, review } = result;
+const update = process.argv[2] === '--update';
 
-const currencies = {};
-for (const [, entry] of xml.matchAll(/<CcyNtry>([\s\S]*?)<\/CcyNtry>/g)) {
-  const tag = (name) => (entry.match(new RegExp('<' + name + '( [^>]*)?>([^<]*)<')) || [])[2];
-  if (tag('Ccy')) {
-    currencies[tag('Ccy')] = { numericCode: Number(tag('CcyNbr')), minorUnits: Number(tag('CcyMnrUnts')) };
-  }
-}
-const alpha3 = { ...USER_ASSIGNED };
-for (const c of iso3166['3166-1']) {
-  alpha3[c.alpha_2] = c.alpha_3;
-}
+const report = [
+  'Sources: [SIX ISO 4217 list (' + official.published + ')](' + ISO_4217_URL + ') and [ISO 3166-1](' + ISO_3166_URL + ').',
+  ...(updates.length ? ['', '### Suggested data changes', ...updates.map((line) => '- ' + line)] : []),
+  ...(review.length ? ['', '### Manual review', ...review.map((line) => '- ' + line)] : []),
+  ...(!updates.length && !review.length ? ['', 'No data changes detected.'] : []),
+].join('\n') + '\n';
+console.log(report);
+if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, report);
 
-const problems = [];
-for (const c of getAllISOCodes()) {
-  const official = currencies[c.currency];
-  if (!official) {
-    problems.push(`${c.iso} (${c.countryName}): ${c.currency} is not in the current ISO 4217 list`);
-  } else {
-    for (const field of ['numericCode', 'minorUnits']) {
-      if (official[field] !== c[field]) {
-        problems.push(`${c.iso} (${c.countryName}): ${c.currency} ${field} is ${c[field]}, ISO 4217 says ${official[field]}`);
-      }
-    }
+if (update) {
+  if (updates.length) {
+    const path = new URL('../src/data.ts', import.meta.url);
+    const source = await readFile(path, 'utf8');
+    await writeFile(path, updateDataSource(source, result));
   }
-  if (alpha3[c.iso] !== c.alpha3) {
-    problems.push(`${c.iso} (${c.countryName}): alpha3 is ${c.alpha3}, ISO 3166 says ${alpha3[c.iso] ?? 'nothing (code withdrawn?)'}`);
+  if (process.argv[3]) await writeFile(process.argv[3], report);
+  if (process.env.GITHUB_OUTPUT) {
+    await appendFile(process.env.GITHUB_OUTPUT, 'needs-review=' + Boolean(review.length) + '\n');
   }
+} else if (updates.length || review.length) {
+  process.exitCode = 1;
 }
-
-console.log(`ISO 4217 list published ${(xml.match(/Pblshd="([^"]+)"/) || [])[1]}`);
-if (problems.length) {
-  console.log(problems.join('\n'));
-  process.exit(1);
-}
-console.log('All countries and currencies are up to date');
