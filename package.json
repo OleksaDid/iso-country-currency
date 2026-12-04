@@ -1,6 +1,6 @@
 {
   "name": "iso-country-currency",
-  "version": "1.0.0-beta.0",
+  "version": "1.0.0",
   "description": "ISO 3166 countries with ISO 4217 currency, symbol, numeric code, minor units and locale-aware formatting",
   "repository": {
     "type": "git",
